@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>DOWNHILL — Extreme 3D Alpine Action</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <div id="game-stage" class="game-stage">
+      <div id="canvas-container" class="canvas-container"></div>
+
+      <!-- Visceral Crimson Blood Vignette & Speed Streak Overlays -->
+      <div id="blood-overlay" class="blood-overlay" aria-hidden="true"></div>
+      <div id="boost-overlay" class="boost-overlay" aria-hidden="true"></div>
+
+      <!-- Top HUD -->
+      <header class="hud-top">
+        <div class="hud-card hud-progress-card">
+          <div class="zone-row">
+            <span class="zone-dot"></span>
+            <span id="hud-zone" class="zone-name">Gletscher-Gipfel</span>
+            <span id="hud-distance" class="zone-dist">0 / 3200 m</span>
+          </div>
+          <div class="progress-track">
+            <div id="hud-progress-fill" class="progress-fill"></div>
+          </div>
+          <div class="stats-mini-row">
+            <span>Punkte: <strong id="hud-score">0</strong></span>
+            <span id="hud-combo" class="combo-pill">x1</span>
+            <span>Splitter: <strong id="hud-smashes">0</strong></span>
+            <span>Takedowns: <strong id="hud-takedowns">0</strong></span>
+          </div>
+        </div>
+
+        <div class="hud-actions">
+          <button id="btn-camera" class="hud-btn" type="button" title="Kamera wechseln (C)">
+            Kamera: <span id="lbl-camera">Verfolger</span> [C]
+          </button>
+          <button id="btn-quality" class="hud-btn" type="button" title="Grafikqualität (Q)">
+            Grafik: <span id="lbl-quality">Ultra</span> [Q]
+          </button>
+          <button id="btn-mute" class="hud-btn" type="button" title="Ton an/aus (M)">
+            Ton: <span id="lbl-mute">An</span> [M]
+          </button>
+          <button id="btn-restart" class="hud-btn hud-btn-accent" type="button" title="Neu starten (R)">
+            Neustart [R]
+          </button>
+        </div>
+      </header>
+
+      <!-- Center Action Callout Feed -->
+      <div id="action-feed" class="action-feed" aria-live="polite"></div>
+
+      <!-- Bottom HUD -->
+      <footer class="hud-bottom">
+        <div class="hud-card vitals-card">
+          <div class="bar-group">
+            <div class="bar-label-row">
+              <span>ZUSTAND</span>
+              <span id="hud-health-text">100%</span>
+            </div>
+            <div class="bar-outer">
+              <div id="hud-health-bar" class="bar-inner bar-health"></div>
+            </div>
+          </div>
+
+          <div class="bar-group">
+            <div class="bar-label-row">
+              <span>ADRENALIN-BOOST [SHIFT]</span>
+              <span id="hud-boost-text">55%</span>
+            </div>
+            <div class="bar-outer">
+              <div id="hud-boost-bar" class="bar-inner bar-boost"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-card speed-card">
+          <div class="speed-main">
+            <span id="hud-speed" class="speed-value">0</span>
+            <span class="speed-unit">KM/H</span>
+          </div>
+          <div class="speed-meta">
+            <span id="hud-surface" class="surface-tag">SCHNEE</span>
+            <span id="hud-time" class="time-tag">00:00.0</span>
+          </div>
+        </div>
+      </footer>
+
+      <!-- Touch Controls for Mobile / Tablet -->
+      <div class="touch-controls" id="touch-controls">
+        <div class="touch-left">
+          <button class="touch-btn" data-key="left" type="button">◀</button>
+          <button class="touch-btn" data-key="right" type="button">▶</button>
+        </div>
+        <div class="touch-right">
+          <button class="touch-btn touch-boost" data-key="boost" type="button">BOOST</button>
+          <button class="touch-btn" data-key="space" type="button">DRIFT / JUMP</button>
+        </div>
+      </div>
+
+      <!-- Start / Title Modal -->
+      <section id="start-overlay" class="modal-overlay is-visible">
+        <div class="modal-panel">
+          <p class="eyebrow">3D WEBGL EXTREME FREERIDE</p>
+          <h1 class="game-title">DOWNHILL</h1>
+          <p class="game-subtitle">
+            3.200 Meter gnadenlose Alpen-Abfahrt durch Tiefschnee, Schotter, Eisbarrieren,
+            explodierende Fässer und Rivalen. Durchbrich Holz-Absperrungen in tausend Splitter
+            und überlebe die Blutschlucht!
+          </p>
+
+          <div class="controls-grid">
+            <div class="ctrl-item"><kbd>W</kbd> / <kbd>↑</kbd><span>Treten &amp; Tuck</span></div>
+            <div class="ctrl-item"><kbd>A</kbd> <kbd>D</kbd> / <kbd>←</kbd> <kbd>→</kbd><span>Lenken &amp; Whip</span></div>
+            <div class="ctrl-item"><kbd>Leertaste</kbd><span>Drift / Bunny-Hop</span></div>
+            <div class="ctrl-item"><kbd>Shift</kbd><span>Adrenalin-Boost</span></div>
+            <div class="ctrl-item"><kbd>S</kbd> / <kbd>↓</kbd><span>Hinterrad-Bremse</span></div>
+            <div class="ctrl-item"><kbd>C</kbd><span>Helm- / Verfolger-Kamera</span></div>
+          </div>
+
+          <div class="modal-buttons">
+            <button id="btn-start-game" class="cta-btn cta-primary" type="button">
+              ABFAHRT STARTEN
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Crash / Finish End-State Modal -->
+      <section id="end-overlay" class="modal-overlay">
+        <div class="modal-panel">
+          <p id="end-eyebrow" class="eyebrow">WIPEOUT</p>
+          <h2 id="end-title" class="end-title">SCHWERER STURZ!</h2>
+          <p id="end-subtitle" class="game-subtitle"></p>
+
+          <div class="summary-grid">
+            <div class="summary-box">
+              <span class="summary-label">Distanz</span>
+              <strong id="sum-dist">0 m</strong>
+            </div>
+            <div class="summary-box">
+              <span class="summary-label">Punkte</span>
+              <strong id="sum-score">0</strong>
+            </div>
+            <div class="summary-box">
+              <span class="summary-label">Top-Speed</span>
+              <strong id="sum-speed">0 km/h</strong>
+            </div>
+            <div class="summary-box">
+              <span class="summary-label">Splitter / Takedowns</span>
+              <strong id="sum-chaos">0 / 0</strong>
+            </div>
+          </div>
+
+          <div class="modal-buttons">
+            <button id="btn-checkpoint" class="cta-btn cta-secondary" type="button">
+              AB CHECKPOINT WEITER [LEERTASTE]
+            </button>
+            <button id="btn-retry" class="cta-btn cta-primary" type="button">
+              NEUE ABFAHRT VOM GIPFEL [R]
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

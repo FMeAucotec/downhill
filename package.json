@@ -1,0 +1,20 @@
+{
+  "name": "downhill",
+  "version": "1.0.0",
+  "description": "Action-packed 3D Alpine Downhill Browser Game built with Three.js — featuring realistic PBR visuals, snow, dust, smoke, blood decals, and 3D shattering splinters.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs"
+  },
+  "keywords": [
+    "threejs",
+    "webgl",
+    "3d-game",
+    "downhill",
+    "particles",
+    "browser-game"
+  ],
+  "author": "frank",
+  "license": "MIT"
+}
