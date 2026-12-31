@@ -2,7 +2,16 @@
 <html lang="de">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><polygon points='32,6 60,56 4,56' fill='%23d9261c'/><polygon points='32,6 45,30 32,24 19,30' fill='%23ffffff'/></svg>"
+    />
     <title>DOWNHILL — Extreme 3D Alpine Action</title>
     <link rel="stylesheet" href="./styles.css" />
     <script type="importmap">
@@ -18,7 +27,7 @@
     <div id="game-stage" class="game-stage">
       <div id="canvas-container" class="canvas-container"></div>
 
-      <!-- Visceral Crimson Blood Vignette & Speed Streak Overlays -->
+      <!-- Visceral Crimson Blood Vignette, Lens Drops & Boost Overlays -->
       <div id="blood-overlay" class="blood-overlay" aria-hidden="true"></div>
       <div id="boost-overlay" class="boost-overlay" aria-hidden="true"></div>
 
@@ -34,25 +43,30 @@
             <div id="hud-progress-fill" class="progress-fill"></div>
           </div>
           <div class="stats-mini-row">
-            <span>Punkte: <strong id="hud-score">0</strong></span>
+            <span>Punkte <strong id="hud-score">0</strong></span>
             <span id="hud-combo" class="combo-pill">x1</span>
-            <span>Splitter: <strong id="hud-smashes">0</strong></span>
-            <span>Takedowns: <strong id="hud-takedowns">0</strong></span>
+            <span>Splitter <strong id="hud-smashes">0</strong></span>
+            <span class="hide-xs">KO <strong id="hud-takedowns">0</strong></span>
           </div>
         </div>
 
         <div class="hud-actions">
           <button id="btn-camera" class="hud-btn" type="button" title="Kamera wechseln (C)">
-            Kamera: <span id="lbl-camera">Verfolger</span> [C]
+            <span class="btn-icon">🎥</span>
+            <span class="btn-label">Kamera: </span><span id="lbl-camera">Verfolger</span>
           </button>
-          <button id="btn-quality" class="hud-btn" type="button" title="Grafikqualität (Q)">
-            Grafik: <span id="lbl-quality">Ultra</span> [Q]
+          <button id="btn-tilt" class="hud-btn mobile-only" type="button" title="iPhone Neigungssteuerung">
+            <span class="btn-icon">📱</span>
+            <span id="lbl-tilt">Touch</span>
+          </button>
+          <button id="btn-quality" class="hud-btn desktop-only" type="button" title="Grafikqualität (Q)">
+            Grafik: <span id="lbl-quality">Ultra</span>
           </button>
           <button id="btn-mute" class="hud-btn" type="button" title="Ton an/aus (M)">
-            Ton: <span id="lbl-mute">An</span> [M]
+            <span id="lbl-mute">🔊</span>
           </button>
           <button id="btn-restart" class="hud-btn hud-btn-accent" type="button" title="Neu starten (R)">
-            Neustart [R]
+            <span>↻</span><span class="btn-label"> Neustart</span>
           </button>
         </div>
       </header>
@@ -60,7 +74,7 @@
       <!-- Center Action Callout Feed -->
       <div id="action-feed" class="action-feed" aria-live="polite"></div>
 
-      <!-- Bottom HUD -->
+      <!-- Bottom Telemetry Strip (centered on mobile so thumbs never block it!) -->
       <footer class="hud-bottom">
         <div class="hud-card vitals-card">
           <div class="bar-group">
@@ -75,8 +89,8 @@
 
           <div class="bar-group">
             <div class="bar-label-row">
-              <span>ADRENALIN-BOOST [SHIFT]</span>
-              <span id="hud-boost-text">55%</span>
+              <span>BOOST</span>
+              <span id="hud-boost-text">60%</span>
             </div>
             <div class="bar-outer">
               <div id="hud-boost-bar" class="bar-inner bar-boost"></div>
@@ -96,36 +110,60 @@
         </div>
       </footer>
 
-      <!-- Touch Controls for Mobile / Tablet -->
+      <!-- Native-Feel iPhone / Mobile Multi-Touch Controls -->
       <div class="touch-controls" id="touch-controls">
-        <div class="touch-left">
-          <button class="touch-btn" data-key="left" type="button">◀</button>
-          <button class="touch-btn" data-key="right" type="button">▶</button>
+        <!-- Left Thumb: Proportional Analog Steering Pad (tap left/right OR slide smoothly!) -->
+        <div class="steer-pad" id="steer-pad" aria-label="Lenkung">
+          <span class="steer-arrow steer-arrow-l">◀</span>
+          <div class="steer-track">
+            <div class="steer-knob" id="steer-knob"></div>
+          </div>
+          <span class="steer-arrow steer-arrow-r">▶</span>
+          <span class="steer-caption">LENKEN (TIPPEN / ZIEHEN)</span>
         </div>
-        <div class="touch-right">
-          <button class="touch-btn touch-boost" data-key="boost" type="button">BOOST</button>
-          <button class="touch-btn" data-key="space" type="button">DRIFT / JUMP</button>
+
+        <!-- Right Thumb: Ergonomic Action Cluster -->
+        <div class="action-pad" id="action-pad">
+          <div class="action-row-top">
+            <button class="touch-btn touch-boost" data-action="boost" type="button">
+              BOOST
+            </button>
+          </div>
+          <div class="action-row-bot">
+            <button class="touch-btn touch-brake" data-action="down" type="button">
+              BREMSE
+            </button>
+            <button class="touch-btn touch-jump" data-action="space" type="button">
+              SPRUNG / DRIFT
+            </button>
+          </div>
         </div>
       </div>
 
       <!-- Start / Title Modal -->
       <section id="start-overlay" class="modal-overlay is-visible">
         <div class="modal-panel">
-          <p class="eyebrow">3D WEBGL EXTREME FREERIDE</p>
+          <p class="eyebrow">3D ALPINE EXTREME FREERIDE</p>
           <h1 class="game-title">DOWNHILL</h1>
           <p class="game-subtitle">
-            3.200 Meter gnadenlose Alpen-Abfahrt durch Tiefschnee, Schotter, Eisbarrieren,
-            explodierende Fässer und Rivalen. Durchbrich Holz-Absperrungen in tausend Splitter
-            und überlebe die Blutschlucht!
+            3.200 m gnadenlose Abfahrt durch Tiefschnee, Gletschereis, Nadelwald und die Blutschlucht.
+            Durchbrich Holz-Absperrungen in tausend Splitter und ramme Rivalen aus dem Weg!
           </p>
 
+          <!-- Mobile Touch Guide (shown on iPhone / Touch devices) -->
+          <div class="mobile-guide">
+            <div class="m-guide-chip">👈 <strong>Links:</strong> Tippen oder Ziehen zum Lenken</div>
+            <div class="m-guide-chip">👉 <strong>Rechts:</strong> Sprung/Drift, Boost &amp; Bremse (Auto-Gas aktiv)</div>
+          </div>
+
+          <!-- Desktop Keyboard Guide -->
           <div class="controls-grid">
             <div class="ctrl-item"><kbd>W</kbd> / <kbd>↑</kbd><span>Treten &amp; Tuck</span></div>
             <div class="ctrl-item"><kbd>A</kbd> <kbd>D</kbd> / <kbd>←</kbd> <kbd>→</kbd><span>Lenken &amp; Whip</span></div>
             <div class="ctrl-item"><kbd>Leertaste</kbd><span>Drift / Bunny-Hop</span></div>
             <div class="ctrl-item"><kbd>Shift</kbd><span>Adrenalin-Boost</span></div>
             <div class="ctrl-item"><kbd>S</kbd> / <kbd>↓</kbd><span>Hinterrad-Bremse</span></div>
-            <div class="ctrl-item"><kbd>C</kbd><span>Helm- / Verfolger-Kamera</span></div>
+            <div class="ctrl-item"><kbd>C</kbd><span>Cockpit- / Verfolger-Cam</span></div>
           </div>
 
           <div class="modal-buttons">
@@ -157,17 +195,17 @@
               <strong id="sum-speed">0 km/h</strong>
             </div>
             <div class="summary-box">
-              <span class="summary-label">Splitter / Takedowns</span>
+              <span class="summary-label">Splitter / KO</span>
               <strong id="sum-chaos">0 / 0</strong>
             </div>
           </div>
 
           <div class="modal-buttons">
             <button id="btn-checkpoint" class="cta-btn cta-secondary" type="button">
-              AB CHECKPOINT WEITER [LEERTASTE]
+              AB CHECKPOINT WEITER
             </button>
             <button id="btn-retry" class="cta-btn cta-primary" type="button">
-              NEUE ABFAHRT VOM GIPFEL [R]
+              NEUE ABFAHRT VOM GIPFEL
             </button>
           </div>
         </div>

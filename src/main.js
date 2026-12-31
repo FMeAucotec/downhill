@@ -17,6 +17,19 @@ import {
 } from './track.js';
 import { DownhillPlayer, RivalManager } from './player.js';
 
+// --- Device Capability Detection ---
+const isTouchDevice =
+  window.matchMedia('(pointer: coarse)').matches ||
+  'ontouchstart' in window ||
+  navigator.maxTouchPoints > 0;
+const isIOS =
+  /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+// Prevent iOS Safari pinch-zoom & rubber-band scroll
+document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
+
 // --- DOM References ---
 const container = document.getElementById('canvas-container');
 const bloodOverlay = document.getElementById('blood-overlay');
@@ -52,22 +65,32 @@ const btnCheckpoint = document.getElementById('btn-checkpoint');
 const lblCamera = document.getElementById('lbl-camera');
 const lblQuality = document.getElementById('lbl-quality');
 const lblMute = document.getElementById('lbl-mute');
+const lblTilt = document.getElementById('lbl-tilt');
+const steerPad = document.getElementById('steer-pad');
+const steerKnob = document.getElementById('steer-knob');
+const actionPad = document.getElementById('action-pad');
 
 // --- Renderer & Scene Setup ---
+function getViewportSize() {
+  const vv = window.visualViewport;
+  return {
+    width: Math.round(vv ? vv.width : window.innerWidth),
+    height: Math.round(vv ? vv.height : window.innerHeight),
+  };
+}
+
+const initialSize = getViewportSize();
 const renderer = new THREE.WebGLRenderer({
-  antialias: true,
+  antialias: !isIOS,
   powerPreference: 'high-performance',
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isTouchDevice ? 2 : 2));
+renderer.setSize(initialSize.width, initialSize.height);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.06;
+renderer.toneMappingExposure = 1.08;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 container.appendChild(renderer.domElement);
-
-const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0xc4d7ea, 0.0023);
 
 let isSoftwareWebGL = false;
 try {
@@ -77,38 +100,46 @@ try {
   isSoftwareWebGL = /swiftshader|llvmpipe|software/i.test(gpuName);
 } catch {}
 
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0xbfd2e6, 0.00185);
+
 const textures = createTextureSuite(renderer, isSoftwareWebGL);
 if (textures.envMap) {
   scene.environment = textures.envMap;
 }
 
-const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.14, 1800);
+const camera = new THREE.PerspectiveCamera(
+  65,
+  initialSize.width / initialSize.height,
+  0.14,
+  2100
+);
 
-// --- Post-Processing Pipeline (ACES + UnrealBloom) ---
+// --- Post-Processing Pipeline (Desktop Ultra/High; Direct ACES on Mobile for 60 FPS) ---
 const composer = new EffectComposer(renderer);
 const renderPass = new RenderPass(scene, camera);
 composer.addPass(renderPass);
 
 const bloomPass = new UnrealBloomPass(
-  new THREE.Vector2(window.innerWidth, window.innerHeight),
-  0.26,
-  0.55,
-  0.86
+  new THREE.Vector2(initialSize.width, initialSize.height),
+  0.22,
+  0.5,
+  0.88
 );
 composer.addPass(bloomPass);
 
 const outputPass = new OutputPass();
 composer.addPass(outputPass);
 
-// --- Atmospheric Sky Dome ---
+// --- Realistic Alpine Atmospheric Sky & Cirrus Clouds Dome ---
 function createSkyDome() {
-  const skyGeo = new THREE.SphereGeometry(1350, 24, 16);
+  const skyGeo = new THREE.SphereGeometry(1650, 28, 18);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
     uniforms: {
-      uSunDir: { value: new THREE.Vector3(0.52, 0.44, -0.73).normalize() },
+      uSunDir: { value: new THREE.Vector3(0.58, 0.36, -0.73).normalize() },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -120,19 +151,50 @@ function createSkyDome() {
     fragmentShader: /* glsl */ `
       uniform vec3 uSunDir;
       varying vec3 vDir;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
       void main() {
         vec3 d = normalize(vDir);
         float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
-        vec3 zenith = vec3(0.16, 0.34, 0.60);
-        vec3 horizon = vec3(0.80, 0.87, 0.94);
+
+        vec3 zenith = vec3(0.11, 0.27, 0.52);
+        vec3 midSky = vec3(0.38, 0.58, 0.80);
+        vec3 horizon = vec3(0.82, 0.88, 0.94);
         vec3 valley = vec3(0.68, 0.77, 0.86);
 
-        vec3 col = mix(valley, horizon, smoothstep(0.32, 0.50, h));
-        col = mix(col, zenith, smoothstep(0.50, 0.92, h));
+        vec3 col = mix(valley, horizon, smoothstep(0.34, 0.50, h));
+        col = mix(col, midSky, smoothstep(0.50, 0.68, h));
+        col = mix(col, zenith, smoothstep(0.68, 0.96, h));
+
+        // High-altitude wind-swept alpine cirrus wisps
+        if (d.y > 0.04) {
+          vec2 skyUv = d.xz / (d.y + 0.18) * 1.8;
+          float c1 = vnoise(skyUv * vec2(1.6, 3.4));
+          float c2 = vnoise(skyUv * vec2(3.8, 7.2) + 4.1);
+          float cirrus = smoothstep(0.54, 0.88, c1 * 0.68 + c2 * 0.35) * smoothstep(0.04, 0.28, d.y);
+          col = mix(col, vec3(0.96, 0.97, 0.99), cirrus * 0.34);
+        }
 
         float sunAmt = max(0.0, dot(d, uSunDir));
-        col += vec3(1.0, 0.86, 0.65) * pow(sunAmt, 14.0) * 0.35;
-        col += vec3(1.0, 0.97, 0.90) * smoothstep(0.9982, 0.9996, sunAmt) * 2.2;
+        col += vec3(1.0, 0.82, 0.58) * pow(sunAmt, 10.0) * 0.34;
+        col += vec3(1.0, 0.95, 0.86) * pow(sunAmt, 120.0) * 0.85;
+        col += vec3(1.0, 0.98, 0.92) * smoothstep(0.9985, 0.9997, sunAmt) * 2.2;
 
         gl_FragColor = vec4(col, 1.0);
       }
@@ -146,22 +208,23 @@ function createSkyDome() {
 const skyDome = createSkyDome();
 scene.add(skyDome);
 
-// --- Alpine Lighting ---
-const hemiLight = new THREE.HemisphereLight(0xdff0ff, 0x6c7d91, 0.85);
+// --- Low-Angle Raking Alpine Sunlight & Cool Sky Bounce ---
+const hemiLight = new THREE.HemisphereLight(0xd4e8ff, 0x4f647d, 0.92);
 scene.add(hemiLight);
 
-const sunOffset = new THREE.Vector3(46, 68, -42);
-const sunLight = new THREE.DirectionalLight(0xfff1dc, 2.35);
+const sunOffset = new THREE.Vector3(62, 42, -55);
+const sunLight = new THREE.DirectionalLight(0xffe9cc, 2.55);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(2048, 2048);
+const shadowMapRes = isTouchDevice ? 1024 : 2048;
+sunLight.shadow.mapSize.set(shadowMapRes, shadowMapRes);
 sunLight.shadow.camera.near = 8;
-sunLight.shadow.camera.far = 195;
-const shadowExtent = 48;
+sunLight.shadow.camera.far = 210;
+const shadowExtent = 46;
 sunLight.shadow.camera.left = -shadowExtent;
 sunLight.shadow.camera.right = shadowExtent;
 sunLight.shadow.camera.top = shadowExtent;
 sunLight.shadow.camera.bottom = -shadowExtent;
-sunLight.shadow.bias = -0.00045;
+sunLight.shadow.bias = -0.0005;
 scene.add(sunLight);
 scene.add(sunLight.target);
 
@@ -178,9 +241,10 @@ rivals.spawnRivals();
 
 // --- Game State ---
 const state = {
-  mode: 'title', // 'title' | 'playing' | 'ended'
-  cameraMode: 0, // 0 = Chase, 1 = Helmet First-Person
-  qualityIndex: 0, // 0 = Ultra, 1 = Hoch, 2 = Mittel
+  mode: 'title',
+  cameraMode: 0, // 0 = Low Action Chase, 1 = First-Person Cockpit/Helmet POV
+  qualityIndex: isTouchDevice ? 1 : 0, // Mobile defaults to crisp fast 'Hoch' (real shadows, direct ACES)
+  tiltEnabled: false,
   score: 0,
   combo: 1,
   comboTimer: 0,
@@ -201,6 +265,8 @@ const input = {
   space: false,
   jumpPressed: false,
   boost: false,
+  autoAccel: isTouchDevice,
+  steerAnalog: 0,
 };
 
 function addCallout(text, isBlood = false) {
@@ -208,12 +274,12 @@ function addCallout(text, isBlood = false) {
   el.className = `callout-item${isBlood ? ' callout-blood' : ''}`;
   el.textContent = text;
   actionFeed.appendChild(el);
-  while (actionFeed.children.length > 4) {
+  while (actionFeed.children.length > 3) {
     actionFeed.removeChild(actionFeed.firstChild);
   }
   setTimeout(() => {
     if (el.parentNode) el.parentNode.removeChild(el);
-  }, 1350);
+  }, 1250);
 }
 
 function awardPoints(basePts, label, isBlood = false) {
@@ -234,7 +300,7 @@ function triggerBloodFlash(amount = 0.75) {
   state.bloodFlash = Math.min(1.0, Math.max(state.bloodFlash, amount));
 }
 
-// --- Controls & UI Wiring ---
+// --- Desktop Keyboard Controls ---
 const KEY_MAP = {
   KeyW: 'up',
   ArrowUp: 'up',
@@ -302,28 +368,188 @@ window.addEventListener('keyup', (e) => {
   }
 });
 
-// Touch controls
-document.querySelectorAll('.touch-btn').forEach((btn) => {
-  const key = btn.dataset.key;
-  const press = (ev) => {
-    ev.preventDefault();
-    audio.init();
-    if (key === 'space' && !input.space) input.jumpPressed = true;
-    input[key] = true;
-  };
-  const release = (ev) => {
-    ev.preventDefault();
-    input[key] = false;
-  };
-  btn.addEventListener('pointerdown', press);
-  btn.addEventListener('pointerup', release);
-  btn.addEventListener('pointercancel', release);
-  btn.addEventListener('pointerleave', release);
-});
+// --- Native-Feel iPhone Multi-Touch Steering & Action Engine ---
+let steerTouchId = null;
+let steerOriginX = 0;
+let steerMaxRadius = 62;
 
+function setSteerKnobVisual(normRight) {
+  // normRight in [-1 (left) .. +1 (right)]
+  if (!steerKnob) return;
+  const px = Math.round(normRight * 52);
+  steerKnob.style.transform = `translate(calc(-50% + ${px}px), -50%)`;
+}
+
+function handleSteerTouchUpdate(clientX) {
+  const deltaRight = THREE.MathUtils.clamp((clientX - steerOriginX) / steerMaxRadius, -1, 1);
+  // Positive steerAnalog in player.js = turn LEFT (-X); Negative = turn RIGHT (+X)
+  input.steerAnalog = -deltaRight;
+  setSteerKnobVisual(deltaRight);
+}
+
+function resetSteerTouch() {
+  steerTouchId = null;
+  if (!state.tiltEnabled) {
+    input.steerAnalog = 0;
+    setSteerKnobVisual(0);
+  }
+}
+
+if (steerPad) {
+  steerPad.addEventListener(
+    'touchstart',
+    (e) => {
+      e.preventDefault();
+      audio.init();
+      input.autoAccel = true;
+      if (steerTouchId !== null) return;
+      const t = e.changedTouches[0];
+      steerTouchId = t.identifier;
+      const rect = steerPad.getBoundingClientRect();
+      // Center-based so tapping left/right works immediately AND sliding works proportionally!
+      steerOriginX = rect.left + rect.width * 0.5;
+      steerMaxRadius = Math.max(42, rect.width * 0.36);
+      handleSteerTouchUpdate(t.clientX);
+    },
+    { passive: false }
+  );
+}
+
+// Also allow dragging anywhere on the left half of the 3D canvas to steer smoothly on iPhone!
+container.addEventListener(
+  'touchstart',
+  (e) => {
+    if (state.mode !== 'playing') return;
+    audio.init();
+    input.autoAccel = true;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (steerTouchId === null && t.clientX < window.innerWidth * 0.52) {
+        e.preventDefault();
+        steerTouchId = t.identifier;
+        steerOriginX = t.clientX;
+        steerMaxRadius = 56;
+        handleSteerTouchUpdate(t.clientX);
+      }
+    }
+  },
+  { passive: false }
+);
+
+window.addEventListener(
+  'touchmove',
+  (e) => {
+    if (steerTouchId === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === steerTouchId) {
+        e.preventDefault();
+        handleSteerTouchUpdate(t.clientX);
+        break;
+      }
+    }
+  },
+  { passive: false }
+);
+
+function onGlobalTouchEnd(e) {
+  if (steerTouchId === null) return;
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    if (e.changedTouches[i].identifier === steerTouchId) {
+      resetSteerTouch();
+      break;
+    }
+  }
+}
+window.addEventListener('touchend', onGlobalTouchEnd, { passive: true });
+window.addEventListener('touchcancel', onGlobalTouchEnd, { passive: true });
+
+// Multi-touch right-thumb action buttons (Boost, Sprung/Drift, Bremse)
+const actionButtons = Array.from(document.querySelectorAll('.touch-btn[data-action]'));
+function syncActionTouches(e) {
+  if (e.cancelable) e.preventDefault();
+  audio.init();
+  input.autoAccel = true;
+
+  const activeActions = new Set();
+  for (let i = 0; i < e.touches.length; i++) {
+    const t = e.touches[i];
+    const el = document.elementFromPoint(t.clientX, t.clientY);
+    const btn = el && el.closest ? el.closest('.touch-btn[data-action]') : null;
+    if (btn && btn.dataset.action) {
+      activeActions.add(btn.dataset.action);
+    }
+  }
+
+  const wasSpace = input.space;
+  const nowSpace = activeActions.has('space');
+  if (nowSpace && !wasSpace) {
+    input.jumpPressed = true;
+  }
+  input.space = nowSpace;
+  input.boost = activeActions.has('boost');
+  input.down = activeActions.has('down');
+
+  for (const btn of actionButtons) {
+    btn.classList.toggle('is-pressed', activeActions.has(btn.dataset.action));
+  }
+}
+
+if (actionPad) {
+  actionPad.addEventListener('touchstart', syncActionTouches, { passive: false });
+  actionPad.addEventListener('touchmove', syncActionTouches, { passive: false });
+  actionPad.addEventListener('touchend', syncActionTouches, { passive: false });
+  actionPad.addEventListener('touchcancel', syncActionTouches, { passive: false });
+}
+
+// Optional iPhone Gyro / Tilt Steering
+function onDeviceOrientation(e) {
+  if (!state.tiltEnabled || steerTouchId !== null) return;
+  const angle = window.innerWidth > window.innerHeight ? (e.beta || 0) : (e.gamma || 0);
+  const normRight = THREE.MathUtils.clamp(angle / 24, -1, 1);
+  input.steerAnalog = -normRight;
+  setSteerKnobVisual(normRight);
+}
+
+async function toggleTiltSteering() {
+  audio.init();
+  if (state.tiltEnabled) {
+    state.tiltEnabled = false;
+    if (lblTilt) lblTilt.textContent = 'Touch';
+    input.steerAnalog = 0;
+    setSteerKnobVisual(0);
+    return;
+  }
+
+  try {
+    if (
+      typeof DeviceOrientationEvent !== 'undefined' &&
+      typeof DeviceOrientationEvent.requestPermission === 'function'
+    ) {
+      const perm = await DeviceOrientationEvent.requestPermission();
+      if (perm !== 'granted') {
+        addCallout('SENSOR ABGELEHNT');
+        return;
+      }
+    }
+    window.addEventListener('deviceorientation', onDeviceOrientation, true);
+    state.tiltEnabled = true;
+    if (lblTilt) lblTilt.textContent = 'Neigen AN';
+    addCallout('NEIGUNGS-LENKUNG AKTIV!');
+  } catch {
+    addCallout('NEIGEN NICHT VERFÜGBAR');
+  }
+}
+
+const btnTilt = document.getElementById('btn-tilt');
+if (btnTilt) {
+  btnTilt.addEventListener('click', toggleTiltSteering);
+}
+
+// --- Settings & Lifecycle ---
 function toggleCamera() {
   state.cameraMode = state.cameraMode === 0 ? 1 : 0;
-  lblCamera.textContent = state.cameraMode === 0 ? 'Verfolger' : 'Helm-Cam';
+  lblCamera.textContent = state.cameraMode === 0 ? 'Verfolger' : 'Cockpit';
   if (!player.crashed) {
     player.rig.riderGroup.visible = state.cameraMode === 0;
   }
@@ -333,7 +559,7 @@ function applyQualityIndex(idx) {
   state.qualityIndex = idx;
   const labels = ['Ultra', 'Hoch', 'Mittel'];
   const levels = ['ultra', 'high', 'medium'];
-  lblQuality.textContent = labels[idx];
+  if (lblQuality) lblQuality.textContent = labels[idx];
   particles.setQuality(levels[idx]);
   renderer.shadowMap.enabled = idx < 2;
   renderer.shadowMap.needsUpdate = true;
@@ -344,20 +570,16 @@ function cycleQuality() {
   applyQualityIndex((state.qualityIndex + 1) % 3);
 }
 
-// Auto-detect software WebGL (e.g. SwiftShader / llvmpipe) to ensure smooth interactive FPS
-try {
-  const gl = renderer.getContext();
-  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-  const gpuName = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
-  if (/swiftshader|llvmpipe|software/i.test(gpuName)) {
-    applyQualityIndex(2);
-  }
-} catch {}
+if (isSoftwareWebGL) {
+  applyQualityIndex(2);
+} else {
+  applyQualityIndex(state.qualityIndex);
+}
 
 function toggleMute() {
   audio.init();
   const muted = audio.toggleMute();
-  lblMute.textContent = muted ? 'Aus' : 'An';
+  lblMute.textContent = muted ? '🔇' : '🔊';
 }
 
 function startNewRun() {
@@ -376,6 +598,7 @@ function startNewRun() {
   state.bloodFlash = 0;
   state.endModalShown = false;
 
+  resetSteerTouch();
   particles.resetDecals();
   track.buildCourse(state.runSeed);
   rivals.spawnRivals();
@@ -392,6 +615,7 @@ function resumeFromCheckpoint() {
   state.bloodFlash = 0;
   state.endModalShown = false;
 
+  resetSteerTouch();
   const cpZ = player.lastCheckpointZ || 0;
   player.reset(cpZ);
   player.rig.riderGroup.visible = state.cameraMode === 0;
@@ -418,7 +642,6 @@ function evaluateCollisions() {
   const py = player.y;
   const pz = player.z;
 
-  // 1. Course Obstacles
   for (let i = 0; i < track.obstacles.length; i++) {
     const ob = track.obstacles[i];
     if (!ob.active) continue;
@@ -427,7 +650,6 @@ function evaluateCollisions() {
     if (dz > 6 || dz < -6) continue;
     const dx = px - ob.x;
 
-    // Checkpoints & Finish Arch
     if (ob.type === 'checkpoint' || ob.type === 'finish') {
       if (!ob.triggered && Math.abs(dz) < 2.6 && Math.abs(dx) < ob.halfWidth + 2.5) {
         ob.triggered = true;
@@ -442,7 +664,7 @@ function evaluateCollisions() {
           return;
         } else {
           player.lastCheckpointZ = ob.z;
-          player.health = Math.min(100, player.health + 28);
+          player.health = Math.min(100, player.health + 30);
           player.boost = Math.min(100, player.boost + 35);
           awardPoints(400, 'CHECKPOINT +HEILUNG');
         }
@@ -452,17 +674,15 @@ function evaluateCollisions() {
 
     if (ob.type === 'ramp') continue;
 
-    // Box-shaped smashable & spiked barriers
     if (
       ob.type === 'wood_fence' ||
       ob.type === 'wood_crate' ||
       ob.type === 'ice_gate' ||
       ob.type === 'spike_gate'
     ) {
-      // Airborne jump cleanly over low barriers!
       if (py > ob.y + 1.85) continue;
 
-      if (Math.abs(dz) < ob.halfDepth + 0.75 && Math.abs(dx) < ob.halfWidth + 0.42) {
+      if (Math.abs(dz) < ob.halfDepth + 0.75 && Math.abs(dx) < ob.halfWidth + 0.45) {
         if (ob.type === 'wood_fence' || ob.type === 'wood_crate') {
           ob.active = false;
           ob.mesh.visible = false;
@@ -473,13 +693,13 @@ function evaluateCollisions() {
             ob.z,
             player.vx,
             player.vz,
-            ob.type === 'wood_fence' ? 52 : 42,
+            ob.type === 'wood_fence' ? 54 : 44,
             true
           );
           audio.playWoodSmash(1.1);
-          addCameraShake(0.42);
-          player.boost = Math.min(100, player.boost + 15);
-          player.speed = Math.max(12, player.speed * 0.94);
+          addCameraShake(0.44);
+          player.boost = Math.min(100, player.boost + 16);
+          player.speed = Math.max(12, player.speed * 0.95);
           awardPoints(220, 'HOLZ-SPLITTER!');
         } else if (ob.type === 'ice_gate') {
           ob.active = false;
@@ -487,7 +707,7 @@ function evaluateCollisions() {
           state.smashes++;
           particles.emitIceSplinters(ob.x, ob.y + 0.4, ob.z, player.vx, player.vz, 48);
           audio.playIceShatter();
-          addCameraShake(0.45);
+          addCameraShake(0.46);
           player.boost = Math.min(100, player.boost + 18);
           player.speed = Math.max(12, player.speed * 0.95);
           awardPoints(260, 'EIS-SPLITTER!');
@@ -497,7 +717,7 @@ function evaluateCollisions() {
           state.smashes++;
           particles.emitWoodSplinters(ob.x, ob.y + 0.3, ob.z, player.vx, player.vz, 30, false);
           const edgeHit = Math.abs(dx) > ob.halfWidth * 0.58;
-          const dmg = edgeHit ? 26 : 46;
+          const dmg = edgeHit ? 25 : 44;
           if (player.applyDamage(dmg, ob.x, ob.z, Math.sign(dx || 1) * 0.55)) {
             triggerBloodFlash(edgeHit ? 0.65 : 0.92);
             addCameraShake(0.75);
@@ -508,7 +728,6 @@ function evaluateCollisions() {
       continue;
     }
 
-    // Radial obstacles: Explosive Barrels, Boulders & Slalom Trees
     const dist = Math.hypot(dx, dz);
     const hitRadius = (ob.radius || 1.0) + 0.45;
 
@@ -521,7 +740,6 @@ function evaluateCollisions() {
         audio.playExplosion();
         addCameraShake(0.95);
 
-        // Blast nearby rivals off their bikes!
         for (const r of rivals.rivals) {
           if (!r.crashed && Math.hypot(r.x - ob.x, r.z - ob.z) < 6.5) {
             rivals.takedownRival(r, (r.x - ob.x) * 4, -18);
@@ -533,7 +751,7 @@ function evaluateCollisions() {
         if (player.boosting || dist > hitRadius * 0.68) {
           player.boost = Math.min(100, player.boost + 20);
           awardPoints(320, 'FASS-EXPLOSION!');
-        } else if (player.applyDamage(24, ob.x, ob.z, Math.sign(dx || 1) * 0.7)) {
+        } else if (player.applyDamage(22, ob.x, ob.z, Math.sign(dx || 1) * 0.7)) {
           triggerBloodFlash(0.62);
           awardPoints(200, 'EXPLOSIONS-STREIFER!', true);
         }
@@ -548,18 +766,24 @@ function evaluateCollisions() {
         const centerFactor = 1 - dist / hitRadius;
         const speedKmh = player.speed * 3.6;
 
-        if (centerFactor > 0.45 && speedKmh > 52) {
-          // Catastrophic head-on impact -> Full 3D Ragdoll Wipeout!
+        if (centerFactor > 0.48 && speedKmh > 54) {
           triggerBloodFlash(1.0);
           addCameraShake(1.3);
           player.triggerRagdollCrash(Math.sign(dx || 1) * 6, 4);
           return;
         } else {
-          // Brutal bloody graze with flying rock/bark splinters!
           const push = Math.sign(dx || 1) * 0.95;
-          if (player.applyDamage(30, ob.x, ob.z, push)) {
+          if (player.applyDamage(28, ob.x, ob.z, push)) {
             if (ob.type === 'tree') {
-              particles.emitWoodSplinters(ob.x, py + 0.6, ob.z, player.vx * 0.3, player.vz * 0.3, 16, false);
+              particles.emitWoodSplinters(
+                ob.x,
+                py + 0.6,
+                ob.z,
+                player.vx * 0.3,
+                player.vz * 0.3,
+                16,
+                false
+              );
             }
             triggerBloodFlash(0.72);
             addCameraShake(0.72);
@@ -574,13 +798,12 @@ function evaluateCollisions() {
     }
   }
 
-  // 2. Rival Rider Slam / Takedown Collisions!
   for (let i = 0; i < rivals.rivals.length; i++) {
     const r = rivals.rivals[i];
     if (r.crashed) continue;
     const dx = px - r.x;
     const dz = pz - r.z;
-    if (Math.abs(dz) < 1.55 && Math.abs(dx) < 1.18 && Math.abs(py - r.y) < 1.8) {
+    if (Math.abs(dz) < 1.55 && Math.abs(dx) < 1.2 && Math.abs(py - r.y) < 1.8) {
       rivals.takedownRival(r, player.vx + Math.sign(-dx || 1) * 7, player.vz);
       state.takedowns++;
       player.boost = Math.min(100, player.boost + 28);
@@ -590,7 +813,6 @@ function evaluateCollisions() {
     }
   }
 
-  // Fallback finish trigger if rider flies past finish line wide
   if (pz <= FINISH_Z - 4 && !player.finished) {
     player.finished = true;
     awardPoints(1500, 'ZIEL ERREICHT!');
@@ -619,7 +841,7 @@ function showEndModal(victory) {
     endTitle.textContent = 'SCHWERER STURZ!';
     endSubtitle.textContent =
       player.lastCheckpointZ < -100
-        ? 'Dein Fahrer ist im Schnee zerschellt. Starte direkt am letzten Checkpoint oder wage einen neuen Lauf vom Gipfel!'
+        ? 'Dein Fahrer ist im Schnee zerschellt. Starte direkt am letzten Checkpoint oder wage einen neuen Lauf!'
         : 'Dein Fahrer ist am Hang zerschellt. Wage sofort die nächste Abfahrt!';
     btnCheckpoint.style.display = 'inline-block';
   }
@@ -635,38 +857,39 @@ function formatTime(sec) {
   return `${String(mins).padStart(2, '0')}:${String(s).padStart(2, '0')}.${tenths}`;
 }
 
-// --- Camera System (Dynamic Chase Cam & First-Person Helmet Cam) ---
+// --- Camera System (Punchy Close-Action Chase Cam & GoPro Cockpit POV) ---
 const camPos = new THREE.Vector3(0, 4, 6);
 const camLook = new THREE.Vector3(0, 1, -10);
 const _helmetLocal = new THREE.Vector3();
 const _helmetTarget = new THREE.Vector3();
 
 function snapCameraToPlayer() {
-  camPos.set(player.x, player.y + 2.8, player.z + 5.6);
-  camLook.set(player.x, player.y + 0.6, player.z - 12);
+  camPos.set(player.x, player.y + 2.25, player.z + 4.5);
+  camLook.set(player.x, player.y + 0.5, player.z - 14);
   camera.position.copy(camPos);
   camera.lookAt(camLook);
 }
 snapCameraToPlayer();
 
 function updateCamera(dt, timeSec) {
+  const isPortrait = camera.aspect < 0.85;
+
   if (state.mode === 'title') {
-    // Cinematic alpine summit orbit preview behind start screen
-    const angle = Math.sin(timeSec * 0.35) * 0.55;
-    const tx = player.x + Math.sin(angle) * 6.2;
-    const tz = player.z + Math.cos(angle) * 5.8;
-    const ty = getTerrainHeight(tx, tz) + 2.7;
+    const angle = Math.sin(timeSec * 0.35) * 0.52;
+    const dist = isPortrait ? 6.8 : 5.4;
+    const tx = player.x + Math.sin(angle) * dist;
+    const tz = player.z + Math.cos(angle) * dist;
+    const ty = getTerrainHeight(tx, tz) + 2.35;
     camera.position.set(tx, ty, tz);
-    camera.lookAt(player.x, player.y + 1.0, player.z - 14);
-    camera.fov = 64;
+    camera.lookAt(player.x, player.y + 0.9, player.z - 15);
+    camera.fov = isPortrait ? 72 : 63;
     camera.updateProjectionMatrix();
     return;
   }
 
   if (player.crashed) {
-    // Dramatic ragdoll tracking camera
     const focus = player.ragdollPos || new THREE.Vector3(player.x, player.y, player.z);
-    const desiredPos = new THREE.Vector3(focus.x + 2.2, focus.y + 3.4, focus.z + 6.4);
+    const desiredPos = new THREE.Vector3(focus.x + 2.0, focus.y + 3.1, focus.z + 6.0);
     const minGround = getTerrainHeight(desiredPos.x, desiredPos.z) + 1.2;
     if (desiredPos.y < minGround) desiredPos.y = minGround;
 
@@ -675,58 +898,63 @@ function updateCamera(dt, timeSec) {
     camera.position.copy(camPos);
     camera.lookAt(camLook);
   } else if (state.cameraMode === 1) {
-    // First-Person Helmet Action-Cam!
+    // First-Person GoPro Chest/Helmet Cockpit Cam (shows gloved hands, bars, gold fork & front wheel!)
     player.rig.riderGroup.visible = false;
-    _helmetLocal.set(0, 1.48, -0.34);
+    _helmetLocal.set(0, 1.44, -0.26);
     player.rig.root.localToWorld(_helmetLocal);
 
-    _helmetTarget.set(0, 0.72, -16.0);
+    _helmetTarget.set(0, 0.58, -16.0);
     player.rig.root.localToWorld(_helmetTarget);
 
     camera.position.copy(_helmetLocal);
     camera.lookAt(_helmetTarget);
-    camera.rotateZ(-player.roll * 0.45);
+    camera.rotateZ(-player.roll * 0.48);
   } else {
-    // Dynamic Action Chase Cam
+    // Low-Angle Dynamic Action Chase Cam
     player.rig.riderGroup.visible = true;
     const backX = Math.sin(player.yaw);
     const backZ = Math.cos(player.yaw);
-    const distBack = 5.1 + (player.boosting ? 0.85 : 0);
+    const distBack = (isPortrait ? 5.25 : 4.35) + (player.boosting ? 0.75 : 0);
 
     const desiredX = player.x + backX * distBack;
     const desiredZ = player.z + backZ * distBack;
     const terrainAtCam = getTerrainHeight(desiredX, desiredZ);
-    const desiredY = Math.max(terrainAtCam + 1.45, player.y + 2.45);
+    const desiredY = Math.max(terrainAtCam + 1.35, player.y + (isPortrait ? 2.4 : 2.1));
 
-    camPos.x = THREE.MathUtils.lerp(camPos.x, desiredX, Math.min(1, 9.5 * dt));
-    camPos.y = THREE.MathUtils.lerp(camPos.y, desiredY, Math.min(1, 8.5 * dt));
-    camPos.z = THREE.MathUtils.lerp(camPos.z, desiredZ, Math.min(1, 11.5 * dt));
+    camPos.x = THREE.MathUtils.lerp(camPos.x, desiredX, Math.min(1, 10.5 * dt));
+    camPos.y = THREE.MathUtils.lerp(camPos.y, desiredY, Math.min(1, 9.0 * dt));
+    camPos.z = THREE.MathUtils.lerp(camPos.z, desiredZ, Math.min(1, 12.0 * dt));
 
-    const lookAheadX = player.x - backX * 13.5;
-    const lookAheadZ = player.z - backZ * 13.5;
-    const lookAheadY = player.y - 1.15;
+    const lookAheadX = player.x - backX * 14.5;
+    const lookAheadZ = player.z - backZ * 14.5;
+    const lookAheadY = player.y - 1.25;
 
-    camLook.x = THREE.MathUtils.lerp(camLook.x, lookAheadX, Math.min(1, 11 * dt));
-    camLook.y = THREE.MathUtils.lerp(camLook.y, lookAheadY, Math.min(1, 9 * dt));
-    camLook.z = THREE.MathUtils.lerp(camLook.z, lookAheadZ, Math.min(1, 11 * dt));
+    camLook.x = THREE.MathUtils.lerp(camLook.x, lookAheadX, Math.min(1, 11.5 * dt));
+    camLook.y = THREE.MathUtils.lerp(camLook.y, lookAheadY, Math.min(1, 9.5 * dt));
+    camLook.z = THREE.MathUtils.lerp(camLook.z, lookAheadZ, Math.min(1, 11.5 * dt));
 
     camera.position.copy(camPos);
     camera.lookAt(camLook);
   }
 
-  // Visceral 3D Camera Impact Shake
   if (state.shake > 0.005) {
-    const s = state.shake * 0.28;
+    const s = state.shake * 0.26;
     camera.position.x += (Math.random() - 0.5) * s;
     camera.position.y += (Math.random() - 0.5) * s;
     camera.position.z += (Math.random() - 0.5) * s;
     state.shake = Math.max(0, state.shake - 3.4 * dt);
   }
 
-  // Dynamic Speed FOV Warp
   const speedNorm = THREE.MathUtils.clamp((player.speed - 10) / 28, 0, 1);
-  const targetFov =
-    (state.cameraMode === 1 ? 74 : 63) + speedNorm * 16 + (player.boosting ? 6 : 0);
+  const baseFov =
+    state.cameraMode === 1
+      ? isPortrait
+        ? 84
+        : 76
+      : isPortrait
+        ? 72
+        : 62;
+  const targetFov = baseFov + speedNorm * 14 + (player.boosting ? 5 : 0);
   camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, 6 * dt));
   camera.updateProjectionMatrix();
 }
@@ -751,7 +979,7 @@ function updateHUD(dt) {
   hudScore.textContent = state.score.toLocaleString('de-DE');
   hudCombo.textContent = `x${state.combo}`;
   hudSmashes.textContent = String(state.smashes);
-  hudTakedowns.textContent = String(state.takedowns);
+  if (hudTakedowns) hudTakedowns.textContent = String(state.takedowns);
 
   const hp = Math.max(0, Math.round(player.health));
   hudHealthText.textContent = `${hp}%`;
@@ -766,7 +994,6 @@ function updateHUD(dt) {
   hudSurface.textContent = SURFACE_LABELS[player.surface] || 'SCHNEE';
   hudTime.textContent = formatTime(state.elapsed);
 
-  // Blood vignette decay + low-health pulse
   if (state.bloodFlash > 0) {
     state.bloodFlash = Math.max(0, state.bloodFlash - 1.15 * dt);
   }
@@ -777,22 +1004,26 @@ function updateHUD(dt) {
   boostOverlay.style.opacity = player.boosting && !player.crashed ? '1' : '0';
 }
 
-// --- Resize Handler ---
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+// --- Resize & iOS VisualViewport Handler ---
+function handleResize() {
+  const { width, height } = getViewportSize();
+  if (width <= 0 || height <= 0) return;
+  camera.aspect = width / height;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  composer.setSize(window.innerWidth, window.innerHeight);
-});
+  renderer.setSize(width, height);
+  composer.setSize(width, height);
+}
+window.addEventListener('resize', handleResize);
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', handleResize);
+}
 
-// --- Main Animation Loop ---
+// --- Main Simulation & Render Loop ---
 const clock = new THREE.Clock();
 const _focusVec = new THREE.Vector3();
 
 function stepSimulation(rawDt, timeSec) {
-  // Dramatic slow-motion during the first second of a ragdoll crash!
-  const timeScale =
-    player.crashed && player.crashTimer < 1.1 ? 0.45 : 1.0;
+  const timeScale = player.crashed && player.crashTimer < 1.1 ? 0.45 : 1.0;
   const dt = rawDt * timeScale;
 
   if (state.mode === 'playing') {
@@ -842,11 +1073,10 @@ function stepSimulation(rawDt, timeSec) {
   } else {
     _focusVec.set(player.x, player.y, player.z);
   }
-  particles.update(dt, _focusVec, timeSec);
 
   updateCamera(rawDt, timeSec);
+  particles.update(dt, _focusVec, timeSec, camera);
 
-  // Keep sky dome & crisp shadow frustum centered on player
   skyDome.position.copy(camera.position);
   const snapX = Math.round(_focusVec.x * 2) * 0.5;
   const snapZ = Math.round((_focusVec.z - 14) * 2) * 0.5;
@@ -864,14 +1094,13 @@ function animate() {
   const timeSec = clock.elapsedTime;
   stepSimulation(rawDt, timeSec);
 
-  if (state.qualityIndex === 2) {
-    renderer.render(scene, camera);
-  } else {
+  if (state.qualityIndex === 0) {
     composer.render();
+  } else {
+    renderer.render(scene, camera);
   }
 }
 
-// Expose hook for diagnostics / verification
 window.__DOWNHILL__ = {
   state,
   input,
